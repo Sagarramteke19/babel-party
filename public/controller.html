@@ -1,0 +1,140 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Tower Party (Controller)</title>
+  <style>
+    body { margin:0; font-family: system-ui; background:#0b0f1a; color:#e9eefc; display:grid; place-items:center; height:100vh; }
+    .card { width:min(420px, 92vw); padding:16px; background:#141b2d; border:1px solid #223055; border-radius:16px; }
+    input, button { width:100%; padding:14px; border-radius:12px; border:1px solid #223055; background:#0f1530; color:#e9eefc; font-size:16px; }
+    button { background:#2b63ff; border:none; font-weight:700; }
+    button:disabled { opacity:.5; }
+    .row { display:grid; gap:10px; margin-top:10px; }
+    .hint { opacity:.85; font-size:13px; margin-top:10px; line-height:1.35; }
+    .tiny { opacity:.8; font-size:12px; }
+    .tapzone { margin-top:12px; padding:16px; border:1px dashed #2a3c6a; border-radius:16px; background:#0f1530; text-align:center; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="row">
+      <input id="room" placeholder="ROOM CODE (e.g. ABC12)" autocapitalize="characters" />
+      <input id="name" placeholder="NAME" />
+      <button id="join">Join</button>
+
+      <button id="drop" disabled>DROP</button>
+      <div class="tapzone" id="tapzone">Tap here to DROP when it’s your turn.</div>
+
+      <div class="hint" id="status">Scan the QR from the big screen or enter the room code.</div>
+      <div class="tiny">Perfect placement triggers a random chaos power-up 😈</div>
+    </div>
+  </div>
+
+<script>
+  const WS_URL = (location.protocol === "https:" ? "wss://" : "ws://") + location.host;
+  const ws = new WebSocket(WS_URL);
+
+  const roomEl = document.getElementById("room");
+  const nameEl = document.getElementById("name");
+  const joinBtn = document.getElementById("join");
+  const dropBtn = document.getElementById("drop");
+  const tapzone = document.getElementById("tapzone");
+  const statusEl = document.getElementById("status");
+
+  let roomCode = null;
+  let playerId = null;
+  let canDrop = false;
+
+  // Prefill room from URL
+  const params = new URLSearchParams(location.search);
+  const pre = (params.get("room") || "").toUpperCase().trim();
+  if (pre) roomEl.value = pre;
+
+  function vibrate(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch {} }
+
+  // simple beep using WebAudio
+  let audioCtx = null;
+  function beep(freq=660, dur=0.08) {
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.frequency.value = freq;
+      o.type = "square";
+      g.gain.value = 0.05;
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start();
+      setTimeout(() => o.stop(), dur * 1000);
+    } catch {}
+  }
+
+  function sendDrop() {
+    if (!canDrop) return;
+    ws.send(JSON.stringify({ type: "drop", roomCode, playerId }));
+    vibrate(25);
+    beep(520, 0.05);
+  }
+
+  joinBtn.onclick = () => {
+    roomCode = (roomEl.value || "").toUpperCase().trim();
+    const name = (nameEl.value || "Player").trim();
+    ws.send(JSON.stringify({ type: "join_room", roomCode, name }));
+  };
+
+  dropBtn.onclick = sendDrop;
+  tapzone.addEventListener("click", sendDrop);
+
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+
+    if (msg.type === "joined") {
+      playerId = msg.playerId;
+      roomCode = msg.roomCode;
+      statusEl.textContent = "Joined! Waiting for host to start…";
+      beep(880, 0.06);
+      vibrate(30);
+      return;
+    }
+
+    if (msg.type === "game_started" || msg.type === "rematch") {
+      statusEl.textContent = "Game started! Waiting for your turn…";
+      beep(740, 0.07);
+      return;
+    }
+
+    if (msg.type === "state") {
+      const s = msg.room;
+
+      if (!s.started) {
+        canDrop = false;
+        dropBtn.disabled = true;
+        statusEl.textContent = "Lobby: waiting for host to press START…";
+        return;
+      }
+
+      const turn = s.turnPlayerId === playerId;
+      canDrop = turn;
+      dropBtn.disabled = !turn;
+
+      if (turn) {
+        statusEl.textContent = "YOUR TURN — tap DROP!";
+        vibrate(60);
+        beep(980, 0.06);
+      } else {
+        statusEl.textContent = "Wait…";
+      }
+      return;
+    }
+
+    if (msg.type === "turn" && msg.playerId === playerId) {
+      statusEl.textContent = "YOUR TURN — tap DROP!";
+      vibrate(60);
+      beep(980, 0.06);
+    }
+
+    if (msg.type === "error") statusEl.textContent = msg.message;
+  };
+</script>
+</body>
+</html>
